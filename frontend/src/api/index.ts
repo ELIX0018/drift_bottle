@@ -1,4 +1,4 @@
-import axios, { type AxiosInstance } from 'axios'
+import axios, { type AxiosInstance, type AxiosError } from 'axios'
 
 const instance: AxiosInstance = axios.create({
   baseURL: '/api',
@@ -13,13 +13,34 @@ instance.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
+  console.log('Request config:', {
+    url: config.url,
+    method: config.method,
+    hasToken: !!token
+  })
   return config
+}, (error) => {
+  console.error('Request error:', error)
+  return Promise.reject(error)
 })
 
 instance.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
+  (response) => {
+    console.log('Response:', {
+      status: response.status,
+      data: response.data
+    })
+    return response
+  },
+  (error: AxiosError) => {
+    console.error('Response error:', {
+      status: error.response?.status,
+      data: error.response?.data,
+      message: error.message
+    })
+    
+    const status = error.response?.status
+    if (status === 401 || status === 422) {
       localStorage.removeItem('token')
       localStorage.removeItem('username')
       window.location.href = '/login'

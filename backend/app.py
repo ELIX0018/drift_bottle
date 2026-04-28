@@ -5,18 +5,41 @@ from flask_jwt_extended import JWTManager, create_access_token, jwt_required, ge
 from werkzeug.security import generate_password_hash, check_password_hash
 import random
 import os
+import logging
 from datetime import datetime
 
+logging.basicConfig(level=logging.DEBUG)
+logger = logging.getLogger(__name__)
+
 app = Flask(__name__)
-CORS(app)
+CORS(app, supports_credentials=True)
 
 basedir = os.path.abspath(os.path.dirname(__file__))
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + os.path.join(basedir, 'drift_bottle.db')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['JWT_SECRET_KEY'] = 'drift_bottle_secret_key_2024'
+app.config['JWT_ACCESS_TOKEN_EXPIRES'] = False
 
 db = SQLAlchemy(app)
 jwt = JWTManager(app)
+
+@jwt.expired_token_loader
+def expired_token_callback(jwt_header, jwt_payload):
+    return jsonify({'message': 'Token已过期，请重新登录'}), 401
+
+@jwt.invalid_token_loader
+def invalid_token_callback(error):
+    logger.error(f"Invalid token error: {error}")
+    return jsonify({'message': 'Token无效，请重新登录'}), 401
+
+@jwt.unauthorized_loader
+def missing_token_callback(error):
+    logger.error(f"Missing token error: {error}")
+    return jsonify({'message': '缺少Token，请先登录'}), 401
+
+@jwt.revoked_token_loader
+def revoked_token_callback(jwt_header, jwt_payload):
+    return jsonify({'message': 'Token已被撤销'}), 401
 
 
 class User(db.Model):
@@ -109,18 +132,29 @@ def fish_bottle():
         return jsonify({'message': '海里暂时没有漂流瓶，再等等吧！', 'success': False}), 200
 
     bottle = random.choice(available_bottles)
-    bottle.is_available = False
-    bottle.picked_at = datetime.utcnow()
-    bottle.picked_by = current_user['id']
+    
+    rows_updated = Bottle.query.filter_by(
+        id=bottle.id,
+        is_available=True
+    ).update({
+        'is_available': False,
+        'picked_at': datetime.utcnow(),
+        'picked_by': current_user['id']
+    })
+    
     db.session.commit()
+    
+    if rows_updated == 0:
+        return jsonify({'message': '瓶子被别人抢先捞走了，再试一次吧！', 'success': False}), 200
 
+    updated_bottle = Bottle.query.get(bottle.id)
     return jsonify({
         'message': '恭喜你，打捞成功！',
         'success': True,
         'bottle': {
-            'id': bottle.id,
-            'content': bottle.content,
-            'created_at': bottle.created_at.strftime('%Y-%m-%d %H:%M')
+            'id': updated_bottle.id,
+            'content': updated_bottle.content,
+            'created_at': updated_bottle.created_at.strftime('%Y-%m-%d %H:%M')
         }
     }), 200
 
